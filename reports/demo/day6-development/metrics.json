@@ -1,0 +1,10 @@
+{
+  "packets": 470016,
+  "non_checksum_reduction": null,
+  "capture": "29b37112ad591c4c3b79943f47f7a96ad57566806d3abaa398ac9b7fd56c2a14",
+  "alerts": 36801,
+  "incidents": 3989,
+  "enriched": 3126,
+  "reduction": 89.1606,
+  "ml_signals": 0
+}

@@ -1,0 +1,21 @@
+model,category,rows,detected,recall,unseen_in_training
+dummy_10,Bot,1966,0,0.0,True
+dummy_10,DDoS,128027,0,0.0,True
+dummy_10,PortScan,158930,0,0.0,True
+dummy_10,Toutes les intrusions inédites,288923,0,0.0,True
+rf_10,Bot,1966,0,0.0,True
+rf_10,DDoS,128027,80950,0.6322885016441844,True
+rf_10,PortScan,158930,113,0.0007110048449002705,True
+rf_10,Toutes les intrusions inédites,288923,81063,0.2805695635169232,True
+if_10,Bot,1966,0,0.0,True
+if_10,DDoS,128027,0,0.0,True
+if_10,PortScan,158930,0,0.0,True
+if_10,Toutes les intrusions inédites,288923,0,0.0,True
+rf_4,Bot,1966,0,0.0,True
+rf_4,DDoS,128027,34206,0.26717801713701017,True
+rf_4,PortScan,158930,70,0.00044044547914176053,True
+rf_4,Toutes les intrusions inédites,288923,34276,0.11863368440726423,True
+if_4,Bot,1966,0,0.0,True
+if_4,DDoS,128027,0,0.0,True
+if_4,PortScan,158930,0,0.0,True
+if_4,Toutes les intrusions inédites,288923,0,0.0,True

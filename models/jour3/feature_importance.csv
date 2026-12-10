@@ -1,0 +1,15 @@
+model,feature,importance
+rf_10,flow_duration,0.06820732367399525
+rf_10,total_fwd_packets,0.056355831550452914
+rf_10,total_backward_packets,0.09167379925224015
+rf_10,total_length_of_fwd_packets,0.07480122401101177
+rf_10,total_length_of_bwd_packets,0.15605481390965426
+rf_10,flow_bytes_s,0.04538974239036485
+rf_10,flow_packets_s,0.16298906886185935
+rf_10,flow_iat_mean,0.12195915398553539
+rf_10,packet_length_mean,0.22028090439886763
+rf_10,syn_flag_count,0.002288137966018565
+rf_4,flow_duration,0.2767113331983294
+rf_4,total_fwd_packets,0.10997350287654402
+rf_4,total_backward_packets,0.1643125105145681
+rf_4,flow_packets_s,0.4490026534105584

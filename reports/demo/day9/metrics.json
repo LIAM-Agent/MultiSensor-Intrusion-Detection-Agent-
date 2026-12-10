@@ -1,0 +1,16 @@
+{
+  "packets": 350540,
+  "non_checksum_reduction": 18.4390243902439,
+  "capture": "0312c355f5000af4a4e4c77754fb2a3bda293ae8f8686b7f7b81beb74ca5daeb",
+  "alerts": 23539,
+  "incidents": 3259,
+  "enriched": 2515,
+  "reduction": 86.15489188155827,
+  "diagnostics": {
+    "checksum_diagnostic": 22514,
+    "suricata_other": 929,
+    "ids_other": 96
+  },
+  "non_checksum_alerts": 1025,
+  "non_checksum_incidents": 836
+}

@@ -1,0 +1,18 @@
+# Données et artefacts à transférer au besoin
+
+La consultation Streamlit et les modèles du jour 3 sont utilisables dès le clonage. `reports/demo` contient les métriques, incidents compressés et figures tirés des rapports existants. Les archives partagées retirent les adresses IP, les identifiants natifs, les chemins privés et les descriptions susceptibles de les contenir. Les libellés de capteurs, signatures, gravités, protocoles, heures et numéros de ligne disponibles permettent de consulter les résultats. Les fichiers d’origine restent sur la machine d’analyse.
+
+| Objectif | Fichiers à obtenir séparément ou à reconstruire |
+| --- | --- |
+| Nouvelle analyse CSV | Un CSV officiel **GeneratedLabelledFlows** sous `data/raw/cicids2017/GeneratedLabelledFlows/`. Le Parquet correspondant sous `data/processed/cicids2017/correlation/` est facultatif pour le frontend et nécessaire pour reproduire les rapprochements tabulaires déjà documentés. |
+| Notebooks et reproduction des modèles | Exports officiels `MachineLearningCSV` et `GeneratedLabelledFlows` sous `data/raw/cicids2017/`. Reconstruire les partitions via `prepare_day2.py` suivant la validation du jour 2. Les modèles déjà entraînés sont fournis dans `models/jour3/`. Les CSV UNSW-NB15 servent uniquement au notebook de ce jeu si l’on souhaite le réexécuter. |
+| Nouveau rejeu PCAP | Une capture autorisée PCAP/PCAPNG dans `data/raw/cicids2017/pcap/` et un profil Suricata lisible dans WSL. Pour reproduire le jour 9, utiliser la capture officielle du mercredi et vérifier son SHA-256 déclaré dans `reports/protocole_jour9.json`. Le jeu exact de règles historiques est à fournir séparément ou à retrouver auprès de sa source, avec contrôle de son empreinte. |
+| Vue Kibana et tests historiques du jour 8 | Sous `reports/output/jour7/`, transférer `dev-128.incidents.ndjson`, `dev-128.proofs.ndjson`, `validation-index.json` et, pour les métriques historiques de Streamlit, `dev-128.json`. Sous `reports/output/jour6/rejeu-dev-t60-t90/`, transférer `zeek/conn.log`, `suricata/eve.json` et `replay.json`. Conserver l’arborescence et les octets des deux journaux. |
+| Audit intégral du jour 9 | Transférer les sorties pertinentes de `reports/output/jour9/final/`, en particulier les manifestes, l’évaluation, la reproduction, les deux journaux du rejeu et le Parquet de rapprochement si l’annotation doit être recalculée. L’extrait est reconstructible à partir du PCAP officiel et du protocole. |
+| Historique local du pilote et nouveaux essais | Transférer les rapports et journaux voulus sous `reports/output/` uniquement pour consulter les dossiers détaillés correspondants. |
+
+Les dossiers `data/raw/`, `data/processed/`, `reports/output/` et les copies historiques racine `GeneratedLabelledFlows/` et `MachineLearningCSV/` sont exclus. Les captures, caches, environnements, secrets, certificats et clés privées restent locaux. Chaque collaborateur initialise sa propre pile Elastic et génère ses propres secrets via `start-elastic.ps1`.
+
+Pour restaurer la vue du jour 8 après copie du lot, démarrer Elastic, exécuter `python -m storage.elastic_index`, puis importer `dashboard/soc-jour8.ndjson` depuis **Stack Management → Saved Objects → Import** dans Kibana. Le préfixe historique sert à la reproduction de cette vue. Le frontend alloue des préfixes indépendants aux nouveaux essais.
+
+La réduction affichée décrit le volume de revue. Les annotations disponibles ne suffisent pas à valider les faux positifs au niveau des incidents. Les modèles ne produisent des prédictions que lorsque les entrées satisfont les contrôles de compatibilité.

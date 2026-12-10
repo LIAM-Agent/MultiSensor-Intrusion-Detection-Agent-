@@ -1,0 +1,81 @@
+name: intrusion-soc
+services:
+  certificates:
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.6.0
+    user: "0"
+    volumes:
+      - certificates:/certs
+    entrypoint: ["/bin/bash", "-euc"]
+    command:
+      - |
+        if [ ! -s /certs/http.p12 ]; then
+          umask 027
+          bin/elasticsearch-certutil ca --silent --pem --out /tmp/ca.zip
+          unzip -q /tmp/ca.zip -d /tmp
+          bin/elasticsearch-certutil cert --silent --ca-cert /tmp/ca/ca.crt --ca-key /tmp/ca/ca.key --name elasticsearch --dns elasticsearch,localhost --ip 127.0.0.1 --pass "" --out /tmp/http.p12
+          install -o 0 -g 0 -m 644 /tmp/ca/ca.crt /certs/ca.crt
+          install -o 0 -g 0 -m 640 /tmp/http.p12 /certs/http.p12
+          rm -f /tmp/ca.zip /tmp/ca/ca.key /tmp/ca/ca.crt /tmp/http.p12
+        fi
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.6.0
+    depends_on:
+      certificates:
+        condition: service_completed_successfully
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "true"
+      xpack.security.autoconfiguration.enabled: "false"
+      xpack.security.http.ssl.enabled: "true"
+      xpack.security.http.ssl.keystore.path: certs/http.p12
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:?Définir ELASTIC_PASSWORD}
+    mem_limit: 2g
+    ports: ["127.0.0.1:9200:9200"]
+    volumes:
+      - elastic-data:/usr/share/elasticsearch/data
+      - certificates:/usr/share/elasticsearch/config/certs:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS --cacert config/certs/ca.crt -u elastic:\"$$ELASTIC_PASSWORD\" 'https://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=3s' >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+  kibana-credentials:
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.6.0
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    environment:
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:?Définir ELASTIC_PASSWORD}
+      KIBANA_PASSWORD: ${KIBANA_PASSWORD:?Définir KIBANA_PASSWORD}
+    volumes:
+      - certificates:/certs:ro
+    entrypoint: ["/bin/bash", "-euc"]
+    command:
+      - |
+        [[ "$$KIBANA_PASSWORD" =~ ^[A-Za-z0-9_-]{20,}$$ ]]
+        curl -fsS --cacert /certs/ca.crt -u "elastic:$$ELASTIC_PASSWORD" -H 'Content-Type: application/json' -d "{\"password\":\"$$KIBANA_PASSWORD\"}" https://elasticsearch:9200/_security/user/kibana_system/_password
+  kibana:
+    image: docker.elastic.co/kibana/kibana:9.6.0
+    depends_on:
+      kibana-credentials:
+        condition: service_completed_successfully
+    environment:
+      ELASTICSEARCH_HOSTS: '["https://elasticsearch:9200"]'
+      ELASTICSEARCH_USERNAME: kibana_system
+      ELASTICSEARCH_PASSWORD: ${KIBANA_PASSWORD:?Définir KIBANA_PASSWORD}
+      ELASTICSEARCH_SSL_CERTIFICATEAUTHORITIES: /certs/ca.crt
+      XPACK_SECURITY_ENCRYPTIONKEY: ${KIBANA_ENCRYPTION_KEY:?Définir KIBANA_ENCRYPTION_KEY}
+    mem_limit: 2g
+    ports: ["127.0.0.1:5601:5601"]
+    volumes:
+      - kibana-data:/usr/share/kibana/data
+      - certificates:/certs:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:5601/api/status >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+volumes:
+  certificates:
+  elastic-data:
+  kibana-data:

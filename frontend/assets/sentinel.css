@@ -1,0 +1,18 @@
+<style>
+[data-testid="stAppViewContainer"] {background: radial-gradient(ellipse at 84% 0%,#101e36 0%,#090f1c 53%);}
+[data-testid="stHeader"] {background: transparent;}
+[data-testid="stAppDeployButton"] {display:none;}
+[data-testid="stSidebar"] {background:#0d1626;border-right:1px solid #22324a;}
+[data-testid="stMainBlockContainer"] {max-width:1440px;padding-top:3.1rem;padding-bottom:3rem;}
+[data-testid="stMetric"] {background:#101b2c;border:1px solid #23344c;border-radius:14px;padding:1.05rem 1.12rem;min-height:106px;}
+[data-testid="stMetricValue"] {font-weight:720;letter-spacing:-.045em;}
+[data-testid="stTabs"] [role="tablist"] {gap:1rem;}
+[data-testid="stSidebar"] [data-testid="stPageLink"] {margin:.15rem 0;}
+[data-testid="stSidebar"] a[aria-current="page"] {background:#123144;color:#78edfb;border-radius:8px;}
+.sentinel-brand {padding:.8rem .2rem 1.3rem;display:flex;align-items:center;gap:.7rem;font-weight:750;font-size:1.23rem;letter-spacing:-.025em;}
+.sentinel-mark {display:grid;place-items:center;background:#15384b;color:#69e9f8;border:1px solid #24576a;border-radius:10px;width:2.2rem;height:2.2rem;font-size:1.1rem;}
+.sentinel-header {border-left:3px solid #31d6e8;padding-left:1rem;margin:.25rem 0 1.4rem;}
+.sentinel-header h1 {font-size:clamp(1.85rem,5vw,2.7rem);font-weight:740;letter-spacing:-.05em;margin:0;padding:.05rem 0;}
+.sentinel-header p {color:#acbfd6;margin:.25rem 0 .05rem;font-size:.95rem;}
+@media(max-width:720px){[data-testid="stMainBlockContainer"] {padding-top:3.2rem;} [data-testid="stMetric"] {min-height:0;}}
+</style>

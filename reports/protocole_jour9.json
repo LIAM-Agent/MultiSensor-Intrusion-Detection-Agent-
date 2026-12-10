@@ -1,0 +1,20 @@
+{
+  "source": "data/raw/cicids2017/pcap/Wednesday-workingHours.pcap",
+  "source_sha256": "cd2674db7559a53f24bc03be3239b315700174ccaef72d10f5edc4c1a08f6186",
+  "offset_seconds": 10800,
+  "duration_seconds": 1800,
+  "suricata_rules_sha256": "4516701d928eb2b66a36b07854bff808a0ed8314d53250d054fbc670cb1212d3",
+  "suricata_rules_loaded": 53700,
+  "justification": "Fenêtre de 30 minutes à partir de T+180 min, premier début multiple de 30 minutes après une marge de 30 minutes sur la borne maximale plausible du lot tabulaire de développement du mercredi. Ses 8192 lignes vont de 08:54 à 10:56 locales, soit au plus 13:57 UTC selon les hypothèses UTC et UTC-3 et une précision à la minute. La présélection T+120 a été écartée pour ce recouvrement possible avant tout calcul A/B/C, sur les seuls horodatages historiques. Le développement sur PCAP se termine à T+90. Aucun paramètre de corrélation ni seuil ML modifié.",
+  "window_seconds": 60,
+  "lateness_seconds": 120,
+  "max_groups": 8192,
+  "max_evidence": 128,
+  "batch_size": 512,
+  "model_family": 10,
+  "ml_live": "abstention selon le contrat des capteurs existant",
+  "comparisons": ["A: une unité par alerte native", "B: corrélation Suricata", "C: même corrélation, enrichie après regroupement avec Zeek", "D: conditionnée par une équivalence CICFlowMeter démontrée"],
+  "checksum": "Rejouer A, B et C sur toutes les alertes et sur le sous-ensemble hors checksum avec conservation de l'horloge et du journal complet.",
+  "annotation_offsets_hours": [0, -3],
+  "annotation_rule": "Quintuplet bidirectionnel, début de flux avec précision de la source CSV, orientation comptée séparément. Hypothèses reprises du jour 7. Aucun score au niveau incident sans vérité terrain."
+}

@@ -1,0 +1,78 @@
+{
+  "mappings": {
+    "dynamic": "strict",
+    "properties": {
+      "schema_version": {
+        "type": "keyword"
+      },
+      "incident_id": {
+        "type": "keyword"
+      },
+      "capture_id": {
+        "type": "keyword"
+      },
+      "timestamp": {
+        "type": "date_nanos"
+      },
+      "timestamp_source": {
+        "type": "keyword"
+      },
+      "timestamp_precision": {
+        "type": "keyword"
+      },
+      "clock_domain": {
+        "type": "keyword"
+      },
+      "sensors": {
+        "type": "keyword"
+      },
+      "signatures": {
+        "type": "keyword"
+      },
+      "priority": {
+        "type": "keyword"
+      },
+      "alert_count": {
+        "type": "integer"
+      },
+      "data_quality": {
+        "type": "keyword"
+      },
+      "ml_status": {
+        "type": "keyword"
+      },
+      "validation_status": {
+        "type": "keyword"
+      },
+      "closure_reason": {
+        "type": "keyword"
+      },
+      "diagnostics": {
+        "properties": {
+          "checksum_diagnostic": {
+            "type": "integer"
+          },
+          "suricata_other": {
+            "type": "integer"
+          },
+          "ids_other": {
+            "type": "integer"
+          }
+        }
+      },
+      "proofs_ref": {
+        "properties": {
+          "file": {
+            "type": "keyword"
+          },
+          "first_line": {
+            "type": "long"
+          },
+          "count": {
+            "type": "integer"
+          }
+        }
+      }
+    }
+  }
+}

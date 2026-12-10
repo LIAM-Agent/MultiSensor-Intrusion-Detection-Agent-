@@ -1,0 +1,7 @@
+vue,variante,alertes,unites_revue,reduction_pct,incidents_deux_capteurs,abstentions_suricata,secondes_pipeline,rss_pic_mio
+global,A,23539,23539,0.0,,,,
+global,B,23539,3259,86.15489188155827,0,42206,41.4952,231.938
+global,C,23539,3259,86.15489188155827,2515,42206,40.7575,234.898
+hors-checksum,A,1025,1025,0.0,,,,
+hors-checksum,B,1025,836,18.4390243902439,0,42206,21.8353,229.332
+hors-checksum,C,1025,836,18.4390243902439,311,42206,25.1044,228.699
