@@ -14,19 +14,36 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      CI_EVIDENCE: ${{ runner.temp }}/sentinel-evidence
-      CI_PRIVATE: ${{ runner.temp }}/sentinel-private
-      CI_VENV: ${{ runner.temp }}/sentinel-venv
       LC_ALL: C.UTF-8
       PYTHONUTF8: "1"
       PYTHONDONTWRITEBYTECODE: "1"
       MPLBACKEND: Agg
-      MPLCONFIGDIR: ${{ runner.temp }}/sentinel-matplotlib
       STREAMLIT_BROWSER_GATHER_USAGE_STATS: "false"
     defaults:
       run:
         shell: bash
     steps:
+      - name: Initialize runner paths
+        id: paths
+        run: |
+          temp="${RUNNER_TEMP:-}"
+          workspace="${GITHUB_WORKSPACE:-}"
+          if [[ "$temp" != /* || "$temp" == / || ! -d "$temp" ||
+                "$temp" == *$'\n'* || "$temp" == *$'\r'* ||
+                "$temp" != "$(cd -P -- "$temp" 2>/dev/null && pwd -P)" ||
+                "$temp" == "$workspace" || "$temp" == "$workspace/"* ||
+                -z "${GITHUB_ENV:-}" ]]; then
+            echo 'RUNNER_PATH_INITIALIZATION_FAILED'
+            exit 1
+          fi
+          printf '%s\n' \
+            "CI_EVIDENCE=$temp/sentinel-evidence" \
+            "CI_PRIVATE=$temp/sentinel-private" \
+            "CI_VENV=$temp/sentinel-venv" \
+            "MPLCONFIGDIR=$temp/sentinel-matplotlib" \
+            2>/dev/null >> "$GITHUB_ENV" ||
+            { echo 'RUNNER_PATH_INITIALIZATION_FAILED'; exit 1; }
+
       - name: Check out the candidate push commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -77,8 +94,13 @@ jobs:
         id: finalize
         if: always()
         env:
+          PATHS_OUTCOME: ${{ steps.paths.outcome }}
           UNIT_OUTCOME: ${{ steps.unit.outcome }}
         run: |
+          if [[ "$PATHS_OUTCOME" != success ]]; then
+            echo 'UNIT_REPORT_UNAVAILABLE. Runner paths were not initialized.' > "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
           case "$UNIT_OUTCOME" in
             success) mode=passed ;;
             skipped) mode=skipped ;;
@@ -97,7 +119,7 @@ jobs:
 
       - name: Validate and prepare artifact evidence
         id: evidence
-        if: always()
+        if: always() && steps.paths.outcome == 'success'
         env:
           UNIT_OUTCOME: ${{ steps.unit.outcome }}
           FINALIZED: ${{ steps.finalize.outcome }}
