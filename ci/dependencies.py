@@ -107,7 +107,7 @@ def report_field(document, key):
     return document[key]
 
 
-def verify_report(report, supported_tags, canonicalize_name, parse_wheel, specifier_set):
+def verify_report(report, supported_tags, canonicalize_name, parse_wheel, specifier_set, *, locked_reinstall=False):
     from pip._vendor.packaging.specifiers import InvalidSpecifier
     from pip._vendor.packaging.utils import InvalidWheelFilename
     from pip._vendor.packaging.version import InvalidVersion
@@ -137,8 +137,16 @@ def verify_report(report, supported_tags, canonicalize_name, parse_wheel, specif
         name = canonicalize_name(original_name)
         if name in selected or report_field(item, "is_yanked") is not False or report_field(item, "is_direct") is not False:
             raise ReportFailure(REPORT_SCHEMA_INVALID)
-        if item.get("requested_extras"):
+        if not locked_reinstall and item.get("requested_extras"):
             raise ReportFailure("INSTALL_REPORT_EXTRAS_REJECTED")
+        if locked_reinstall and "requested_extras" in item:
+            # Pip can merge a dependency's extras into the explicit, plain lock entry.
+            extras = item["requested_extras"]
+            if item.get("requested") is not True or not isinstance(extras, list) or any(
+                not isinstance(extra, str) or not re.fullmatch(r"[A-Za-z0-9]+(?:[-_.]+[A-Za-z0-9]+)*", extra)
+                for extra in extras
+            ):
+                raise ReportFailure("INSTALL_REPORT_EXTRAS_REJECTED")
         explicitly_requested = report_field(item, "requested")
         if type(explicitly_requested) is not bool:
             raise ReportFailure(REPORT_SCHEMA_INVALID)
@@ -477,7 +485,7 @@ def provision(requirements, venv, raw, out):
             report = json.loads(report_text)
         except json.JSONDecodeError as error:
             raise ReportFailure("INSTALL_REPORT_JSON_INVALID") from error
-        installed, _ = verify_report(report, *parser)
+        installed, _ = verify_report(report, *parser, locked_reinstall=True)
         if installed != selected:
             raise ReportFailure("INSTALL_REPORT_GRAPH_MISMATCH")
         try:
