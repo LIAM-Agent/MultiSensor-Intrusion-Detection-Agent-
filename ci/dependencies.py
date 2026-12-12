@@ -26,11 +26,29 @@ RUNNER = {
     "implementation": "cpython", "python": PYTHON, "platform": "linux",
     "architecture": "x86_64", "isolated_venv": True,
 }
+# Each value is the furthest durable dependency proof reachable at that stage.
 DEPENDENCY_STAGES = {
-    "ENVIRONMENT", "PIP_CONFIGURATION", "DIRECT_REQUIREMENTS", "RESOLVER_PROCESS",
-    "RESOLVER_REPORT", "LOCK_EVIDENCE", "INSTALL_PROCESS", "INSTALL_REPORT",
-    "INSTALLED_METADATA", "PIP_CHECK", "INSTALL_EVIDENCE",
+    "ENVIRONMENT": 1, "PIP_CONFIGURATION": 1, "DIRECT_REQUIREMENTS": 1,
+    "RESOLVER_PROCESS": 1, "RESOLVER_REPORT": 1,
+    "LOCK_EVIDENCE": 2, "INSTALL_PROCESS": 2, "INSTALL_REPORT": 2,
+    "INSTALLED_METADATA": 2, "PIP_CHECK": 2, "INSTALL_EVIDENCE": 3,
 }
+
+
+class ReportFailure(ValueError):
+    """A confirmed report or lock failure with a fixed diagnostic code."""
+
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+REPORT_SCHEMA_INVALID = "INSTALL_REPORT_SCHEMA_INVALID"
+INSTALL_REPORT_CODES = {
+    "INSTALL_REPORT_READ_FAILED", "INSTALL_REPORT_JSON_INVALID", REPORT_SCHEMA_INVALID,
+    "INSTALL_REPORT_EXTRAS_REJECTED", "INSTALL_REPORT_GRAPH_MISMATCH", "INSTALL_LOCK_INTEGRITY_FAILED",
+}
+
 LOCK = "linux-x86_64-py311.lock"
 ARTIFACT_FILES = (
     "runner.json", "dependency-plan.json", LOCK, "dependency-install.json",
@@ -83,46 +101,78 @@ def read_pins(path, canonicalize_name):
     return pins
 
 
+def report_field(document, key):
+    if not isinstance(document, dict) or key not in document:
+        raise ReportFailure(REPORT_SCHEMA_INVALID)
+    return document[key]
+
+
 def verify_report(report, supported_tags, canonicalize_name, parse_wheel, specifier_set):
-    environment = report["environment"]
+    from pip._vendor.packaging.specifiers import InvalidSpecifier
+    from pip._vendor.packaging.utils import InvalidWheelFilename
+    from pip._vendor.packaging.version import InvalidVersion
+
+    environment = report_field(report, "environment")
     if (
-        environment["sys_platform"], environment["platform_machine"],
-        environment["implementation_name"], environment["python_full_version"],
+        report_field(environment, "sys_platform"), report_field(environment, "platform_machine"),
+        report_field(environment, "implementation_name"), report_field(environment, "python_full_version"),
     ) != ("linux", "x86_64", "cpython", PYTHON):
-        raise ValueError("Unexpected report environment")
+        raise ReportFailure(REPORT_SCHEMA_INVALID)
     selected, requested = {}, {}
-    for item in report["install"]:
-        metadata, download = item["metadata"], item["download_info"]
-        original_name, version = metadata["name"], metadata["version"]
+    install = report_field(report, "install")
+    try:
+        items = iter(install)
+    except TypeError as error:
+        raise ReportFailure(REPORT_SCHEMA_INVALID) from error
+
+    for item in items:
+        metadata, download = report_field(item, "metadata"), report_field(item, "download_info")
+        original_name, version = report_field(metadata, "name"), report_field(metadata, "version")
         if (
             not isinstance(original_name, str) or not re.fullmatch(r"[A-Za-z0-9]+(?:[-_.]+[A-Za-z0-9]+)*", original_name)
             or len(original_name) > 200 or not isinstance(version, str)
             or len(version) > 64 or not VERSION.fullmatch(version)
         ):
-            raise ValueError("Invalid package name or version")
+            raise ReportFailure(REPORT_SCHEMA_INVALID)
         name = canonicalize_name(original_name)
-        if name in selected or item["is_yanked"] is not False or item["is_direct"] is not False:
-            raise ValueError("Duplicate, yanked, or direct requirement")
-        if item.get("requested_extras") or type(item["requested"]) is not bool:
-            raise ValueError("Unexpected requirement attributes")
-        address = download["url"]
+        if name in selected or report_field(item, "is_yanked") is not False or report_field(item, "is_direct") is not False:
+            raise ReportFailure(REPORT_SCHEMA_INVALID)
+        if item.get("requested_extras"):
+            raise ReportFailure("INSTALL_REPORT_EXTRAS_REJECTED")
+        explicitly_requested = report_field(item, "requested")
+        if type(explicitly_requested) is not bool:
+            raise ReportFailure(REPORT_SCHEMA_INVALID)
+        address = report_field(download, "url")
+        if not isinstance(address, str):
+            raise ReportFailure(REPORT_SCHEMA_INVALID)
+        # urlsplit does not expose a dedicated malformed-input exception.
         url = urlsplit(address)
         if (url.scheme, url.netloc) != ("https", "files.pythonhosted.org") or "?" in address or "#" in address:
-            raise ValueError("Unexpected wheel origin")
+            raise ReportFailure(REPORT_SCHEMA_INVALID)
         wheel = url.path.rsplit("/", 1)[-1]
         if len(wheel) > 255 or not WHEEL.fullmatch(wheel):
-            raise ValueError("Invalid wheel filename")
-        wheel_name, wheel_version, _, tags = parse_wheel(wheel)
-        if (
-            wheel_name != name or str(wheel_version) != version or not tags & supported_tags
-            or PYTHON not in specifier_set(metadata.get("requires_python") or "")
-        ):
-            raise ValueError("Incompatible wheel")
-        digest = download["archive_info"]["hashes"]["sha256"]
+            raise ReportFailure(REPORT_SCHEMA_INVALID)
+        try:
+            wheel_name, wheel_version, _, tags = parse_wheel(wheel)
+        except (InvalidWheelFilename, InvalidVersion) as error:
+            raise ReportFailure(REPORT_SCHEMA_INVALID) from error
+        if wheel_name != name or str(wheel_version) != version or not tags & supported_tags:
+            raise ReportFailure(REPORT_SCHEMA_INVALID)
+        requires_python = metadata.get("requires_python") or ""
+        if not isinstance(requires_python, str):
+            raise ReportFailure(REPORT_SCHEMA_INVALID)
+        try:
+            supported_python = specifier_set(requires_python)
+        except InvalidSpecifier as error:
+            raise ReportFailure(REPORT_SCHEMA_INVALID) from error
+        if PYTHON not in supported_python:
+            raise ReportFailure(REPORT_SCHEMA_INVALID)
+        archive = report_field(download, "archive_info")
+        digest = report_field(report_field(archive, "hashes"), "sha256")
         if not isinstance(digest, str) or not SHA256.fullmatch(digest):
-            raise ValueError("Invalid wheel SHA-256")
+            raise ReportFailure(REPORT_SCHEMA_INVALID)
         selected[name] = (version, wheel, digest)
-        if item["requested"]:
+        if explicitly_requested:
             requested[name] = version
     return selected, requested
 
@@ -217,7 +267,83 @@ def read_evidence(path):
     return content
 
 
-def checked_artifact(source, requirements, tests, unit_outcome, finalized):
+def check_artifact_consistency(documents, lock_present, dependency_outcome, smoke_outcome, unit_outcome, finalized):
+    dependency = documents.get("dependency-status.json")
+    smoke = documents.get("runtime-smoke.json")
+    units = documents.get("unit-results.json")
+    state = units["state"] if units else None
+
+    dependency_evidence = lock_present or any(name in documents for name in ARTIFACT_FILES[:5])
+    if dependency_outcome == "skipped" and dependency_evidence:
+        raise ValueError("Evidence from skipped dependency step")
+    if dependency and dependency["status"] == "failed":
+        code = dependency["code"]
+        stage = "INSTALL_REPORT" if code in INSTALL_REPORT_CODES else code.rsplit("_", 1)[0]
+        limit = DEPENDENCY_STAGES[stage]
+        if (
+            dependency_outcome == "success"
+            or (limit < 2 and (lock_present or "dependency-plan.json" in documents))
+            or (limit < 3 and "dependency-install.json" in documents)
+        ):
+            raise ValueError("Evidence conflicts with dependency failure stage or outcome")
+
+    if smoke_outcome in ("success", "failure") or smoke:
+        if dependency_outcome != "success":
+            raise ValueError("Smoke execution lacks a successful dependency outcome")
+    if smoke and (smoke_outcome == "skipped" or (smoke_outcome == "success" and smoke["status"] != "passed")):
+        raise ValueError("Smoke evidence conflicts with the workflow outcome")
+
+    if units:
+        from unit_tests import GROUPS
+
+        terminal_outcomes = {"PASS": "success", "FAIL": "failure"}
+        if state in terminal_outcomes and unit_outcome != terminal_outcomes[state]:
+            raise ValueError("Unit evidence conflicts with the workflow outcome")
+        code = units["code"]
+        group_errors = units["group_errors"]
+        all_discovery_failed = all(group_errors.get(group) == "DISCOVERY_FAILED" for group in GROUPS)
+        checkpoint_details = units["completed_verified"] or group_errors
+        progress = checkpoint_details or code in {
+            "UNIT_EXECUTION_NEVER_STARTED", "UNIT_OUTCOME_MISMATCH", "UNIT_RUNNER_INTERRUPTED",
+        }
+        if (
+            finalized == "skipped"
+            or (unit_outcome == "skipped" and progress)
+            or (state == "BLOCKED" and unit_outcome == "success")
+            or (code == "UNIT_PREREQUISITES_FAILED" and unit_outcome not in ("skipped", ""))
+            or (code == "UNIT_RUNNER_INTERRUPTED" and unit_outcome != "failure")
+        ):
+            raise ValueError("Unit evidence conflicts with the workflow outcomes")
+        if code == "UNIT_PROGRESS_UNKNOWN" and checkpoint_details:
+            # Only recovery of a RUNNING checkpoint in failed mode can carry
+            # progress under this diagnostic. An unavailable outcome leaves that mode possible.
+            if (
+                unit_outcome not in ("failure", "")
+                or "TEST_RUNNER_FAILED" in group_errors.values()
+                or all_discovery_failed
+            ):
+                raise ValueError("Unit recovery diagnostic conflicts with checkpoint evidence")
+        if code == "UNIT_OUTCOME_MISMATCH":
+            if unit_outcome == "failure" and (group_errors or units["counts"]["passed"] != units["selected"]):
+                # Failed-mode recovery can report a mismatch only for a durable PASS checkpoint.
+                raise ValueError("Unit recovery diagnostic conflicts with checkpoint evidence")
+            if unit_outcome == "cancelled" and all_discovery_failed:
+                # Uncertain-mode recovery of a NOT_STARTED checkpoint reports BLOCKED.
+                raise ValueError("Unit recovery diagnostic conflicts with checkpoint evidence")
+    else:
+        progress = False
+    if (unit_outcome in ("success", "failure") or progress) and (
+        dependency_outcome != "success" or smoke_outcome != "success"
+    ):
+        raise ValueError("Unit execution lacks successful prerequisite outcomes")
+    if finalized == "success" and state != "PASS":
+        raise ValueError("Successful finalization lacks passing unit evidence")
+
+
+def checked_artifact(source, requirements, tests, dependency_outcome, smoke_outcome, unit_outcome, finalized):
+    if any(outcome not in ("success", "failure", "skipped", "cancelled", "")
+           for outcome in (dependency_outcome, smoke_outcome, unit_outcome, finalized)):
+        raise ValueError("Invalid workflow outcome")
     from runtime_smoke import validate_report as validate_smoke
     from unit_tests import inventory, strict_json, validate_report as validate_units
 
@@ -248,7 +374,10 @@ def checked_artifact(source, requirements, tests, unit_outcome, finalized):
         code = status["code"]
         if code == "DEPENDENCIES_VERIFIED" and "dependency-install.json" in approved:
             expected = {"status": "passed", "code": code}
-        elif any(code in (stage + "_FAILED", stage + "_INTERRUPTED") for stage in DEPENDENCY_STAGES):
+        elif isinstance(code, str) and (
+            code in INSTALL_REPORT_CODES
+            or any(code in (stage + "_FAILED", stage + "_INTERRUPTED") for stage in DEPENDENCY_STAGES)
+        ):
             expected = {"status": "failed", "code": code}
         else:
             raise ValueError("Invalid dependency status")
@@ -257,12 +386,11 @@ def checked_artifact(source, requirements, tests, unit_outcome, finalized):
         accept("runtime-smoke.json", validate_smoke(documents["runtime-smoke.json"]))
     if "unit-results.json" in documents:
         report = validate_units(documents["unit-results.json"], inventory(tests))
-        terminal_outcomes = {"PASS": "success", "FAIL": "failure"}
-        if report["state"] in terminal_outcomes and terminal_outcomes[report["state"]] != unit_outcome:
-            raise ValueError("Unit evidence conflicts with the workflow outcome")
-        if finalized == "success" or report["state"] != "PASS":
-            accept("unit-results.json", report)
-    if unit_outcome == "success" and finalized == "success":
+        accept("unit-results.json", report)
+    check_artifact_consistency(
+        documents, payloads[LOCK] is not None, dependency_outcome, smoke_outcome, unit_outcome, finalized,
+    )
+    if finalized == "success":
         if (
             set(approved) != set(ARTIFACT_FILES)
             or documents["unit-results.json"]["state"] != "PASS"
@@ -273,7 +401,7 @@ def checked_artifact(source, requirements, tests, unit_outcome, finalized):
     return approved
 
 
-def prepare_artifact(root, requirements, tests, unit_outcome, finalized):
+def prepare_artifact(root, requirements, tests, dependency_outcome, smoke_outcome, unit_outcome, finalized):
     if root.resolve(strict=True) != root or not root.is_dir():
         raise ValueError("Invalid runner directory")
     raw, source = (root / name for name in ("sentinel-private", "sentinel-evidence"))
@@ -282,7 +410,9 @@ def prepare_artifact(root, requirements, tests, unit_outcome, finalized):
             raise ValueError("Unsafe evidence directory")
     if raw.exists() and source.exists() and raw.samefile(source):
         raise ValueError("Overlapping evidence directories")
-    approved = checked_artifact(source, requirements, tests, unit_outcome, finalized)
+    approved = checked_artifact(
+        source, requirements, tests, dependency_outcome, smoke_outcome, unit_outcome, finalized,
+    )
     if not approved:
         return None
     destination = Path(mkdtemp(prefix="sentinel-upload-", dir=root))
@@ -337,9 +467,25 @@ def provision(requirements, venv, raw, out):
         stage = "INSTALL_PROCESS"
         pip_run("install", "--force-reinstall", "--require-hashes", *options, "--report", str(install), "-r", str(lock))
         stage = "INSTALL_REPORT"
-        installed, _ = verify_report(json.loads(install.read_text(encoding="utf-8")), *parser)
-        if installed != selected or lock.read_bytes() != lock_data:
-            raise ValueError("Install report or lock does not match the resolver")
+        try:
+            report_text = install.read_text(encoding="utf-8")
+        except OSError as error:
+            raise ReportFailure("INSTALL_REPORT_READ_FAILED") from error
+        except UnicodeDecodeError as error:
+            raise ReportFailure("INSTALL_REPORT_JSON_INVALID") from error
+        try:
+            report = json.loads(report_text)
+        except json.JSONDecodeError as error:
+            raise ReportFailure("INSTALL_REPORT_JSON_INVALID") from error
+        installed, _ = verify_report(report, *parser)
+        if installed != selected:
+            raise ReportFailure("INSTALL_REPORT_GRAPH_MISMATCH")
+        try:
+            installed_lock = lock.read_bytes()
+        except OSError as error:
+            raise ReportFailure("INSTALL_LOCK_INTEGRITY_FAILED") from error
+        if installed_lock != lock_data:
+            raise ReportFailure("INSTALL_LOCK_INTEGRITY_FAILED")
         stage = "INSTALLED_METADATA"
         for name, (version, _, _) in selected.items():
             if importlib.metadata.version(name) != version:
@@ -353,6 +499,8 @@ def provision(requirements, venv, raw, out):
     except (Exception, KeyboardInterrupt) as error:
         suffix = "_INTERRUPTED" if isinstance(error, KeyboardInterrupt) else "_FAILED"
         code = stage + suffix
+        if stage == "INSTALL_REPORT" and isinstance(error, ReportFailure) and error.code in INSTALL_REPORT_CODES:
+            code = error.code
         try:
             publish(out / "dependency-status.json", {"status": "failed", "code": code})
         except OSError:
@@ -364,9 +512,12 @@ def provision(requirements, venv, raw, out):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--prepare-artifact"]:
         try:
-            root, unit_outcome, finalized = sys.argv[2:]
+            root, dependency_outcome, smoke_outcome, unit_outcome, finalized = sys.argv[2:]
             sys.path.insert(0, str(Path(__file__).resolve().parent))
-            destination = prepare_artifact(Path(root), Path("requirements.txt"), Path("tests"), unit_outcome, finalized)
+            destination = prepare_artifact(
+                Path(root), Path("requirements.txt"), Path("tests"),
+                dependency_outcome, smoke_outcome, unit_outcome, finalized,
+            )
             if destination is not None:
                 print(destination)
         except (Exception, KeyboardInterrupt):

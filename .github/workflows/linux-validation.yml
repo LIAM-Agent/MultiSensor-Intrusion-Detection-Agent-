@@ -70,12 +70,14 @@ jobs:
           python -I -B -m venv "$CI_VENV" >/dev/null 2>&1 || { echo 'VENV_SETUP_FAILED'; exit 1; }
 
       - name: Resolve, lock, install, and verify Linux wheels
+        id: dependencies
         run: |
           /usr/bin/env -i PATH=/usr/bin:/bin HOME="$CI_PRIVATE" TMPDIR="$CI_PRIVATE" LC_ALL=C.UTF-8 \
             "$CI_VENV/bin/python" -I -B ci/dependencies.py requirements.txt "$CI_VENV" "$CI_PRIVATE" "$CI_EVIDENCE" >/dev/null 2>&1 ||
             { echo 'DEPENDENCY_GATE_FAILED (see structured evidence)'; exit 1; }
 
       - name: Gate runtime imports and native extensions
+        id: smoke
         run: |
           /usr/bin/env -i PATH=/usr/bin:/bin HOME="$CI_PRIVATE" TMPDIR="$CI_PRIVATE" LC_ALL=C.UTF-8 \
             MPLBACKEND=Agg MPLCONFIGDIR="$MPLCONFIGDIR" STREAMLIT_BROWSER_GATHER_USAGE_STATS=false \
@@ -121,10 +123,12 @@ jobs:
         id: evidence
         if: always() && steps.paths.outcome == 'success'
         env:
+          DEPENDENCY_OUTCOME: ${{ steps.dependencies.outcome }}
+          SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
           UNIT_OUTCOME: ${{ steps.unit.outcome }}
           FINALIZED: ${{ steps.finalize.outcome }}
         run: |
-          directory="$(/usr/bin/python3 -I -B ci/dependencies.py --prepare-artifact "$RUNNER_TEMP" "$UNIT_OUTCOME" "$FINALIZED" 2>/dev/null)" ||
+          directory="$(/usr/bin/python3 -I -B ci/dependencies.py --prepare-artifact "$RUNNER_TEMP" "$DEPENDENCY_OUTCOME" "$SMOKE_OUTCOME" "$UNIT_OUTCOME" "$FINALIZED" 2>/dev/null)" ||
             { echo 'ARTIFACT_EVIDENCE_REJECTED'; exit 1; }
           if [[ -n "$directory" ]]; then
             [[ "${directory%/*}" == "$RUNNER_TEMP" && "${directory##*/}" =~ ^sentinel-upload-[a-z0-9_]+$ ]]
