@@ -69,6 +69,43 @@ jobs:
           mkdir -m 700 "$CI_PRIVATE" "$CI_EVIDENCE" 2>/dev/null || { echo 'EVIDENCE_DIRECTORY_SETUP_FAILED'; exit 1; }
           python -I -B -m venv "$CI_VENV" >/dev/null 2>&1 || { echo 'VENV_SETUP_FAILED'; exit 1; }
 
+      - name: Record isolated pip provenance
+        continue-on-error: true
+        run: |
+          if ! /usr/bin/env -i PATH=/usr/bin:/bin HOME="$CI_PRIVATE" TMPDIR="$CI_PRIVATE" LC_ALL=C.UTF-8 \
+            "$CI_VENV/bin/python" -I -B - "$CI_VENV" 2>/dev/null <<'PY'
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          # Reserve the original stdout for the validated record only.
+          with os.fdopen(os.dup(1), "w", encoding="utf-8") as record, open(os.devnull, "wb") as discard:
+              os.dup2(discard.fileno(), 1)
+              import pip
+
+              venv = Path(sys.argv[1]).resolve()
+              if (
+                  Path(sys.prefix).resolve() != venv
+                  or sys.prefix == sys.base_prefix
+                  or not Path(pip.__file__).resolve().is_relative_to(venv)
+              ):
+                  sys.exit(1)
+
+              version = pip.__version__
+              if type(version) is not str or len(version) > 64 or not re.fullmatch(
+                  r"(?:[0-9]+!)?[0-9]+(?:\.[0-9]+)+(?:a[0-9]+|b[0-9]+|rc[0-9]+)?"
+                  r"(?:\.post[0-9]+)?(?:\.dev[0-9]+)?(?:\+[a-z0-9]+(?:\.[a-z0-9]+)*)?",
+                  version,
+              ):
+                  sys.exit(1)
+              print(f"PIP_PROVENANCE version={version} venv-local=true", file=record)
+          PY
+          then
+            echo 'PIP_PROVENANCE_UNAVAILABLE'
+            exit 1
+          fi
+
       - name: Resolve, lock, install, and verify Linux wheels
         id: dependencies
         run: |
