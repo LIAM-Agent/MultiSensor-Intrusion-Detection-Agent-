@@ -30,7 +30,7 @@ RUNNER = {
 DEPENDENCY_STAGES = {
     "ENVIRONMENT": 1, "PIP_CONFIGURATION": 1, "DIRECT_REQUIREMENTS": 1,
     "RESOLVER_PROCESS": 1, "RESOLVER_REPORT": 1,
-    "LOCK_EVIDENCE": 2, "INSTALL_PROCESS": 2, "INSTALL_REPORT": 2,
+    "LOCK_EVIDENCE": 2, "LOCK_PREFLIGHT": 1, "WHEEL_STAGING": 2, "INSTALL_PROCESS": 2, "INSTALL_REPORT": 2,
     "INSTALLED_METADATA": 2, "PIP_CHECK": 2, "INSTALL_EVIDENCE": 3,
 }
 
@@ -251,12 +251,11 @@ def rebuild_graph(report, pins):
     return graph_evidence(graph, pins, hashlib.sha256(lock).hexdigest()), lock
 
 
-def read_evidence(path):
+def read_evidence(path, limit=1024 * 1024):
     try:
         before = path.lstat()
     except FileNotFoundError:
         return None
-    limit = 1024 * 1024
     if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_size > limit:
         raise ValueError("Unsafe evidence file")
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
@@ -284,13 +283,15 @@ def check_artifact_consistency(documents, lock_present, dependency_outcome, smok
     dependency_evidence = lock_present or any(name in documents for name in ARTIFACT_FILES[:5])
     if dependency_outcome == "skipped" and dependency_evidence:
         raise ValueError("Evidence from skipped dependency step")
+    dependency_passed = dependency is not None and dependency["status"] == "passed"
+    if (dependency_outcome == "success") != dependency_passed:
+        raise ValueError("Dependency status conflicts with the workflow outcome")
     if dependency and dependency["status"] == "failed":
         code = dependency["code"]
         stage = "INSTALL_REPORT" if code in INSTALL_REPORT_CODES else code.rsplit("_", 1)[0]
         limit = DEPENDENCY_STAGES[stage]
         if (
-            dependency_outcome == "success"
-            or (limit < 2 and (lock_present or "dependency-plan.json" in documents))
+            (limit < 2 and (lock_present or "dependency-plan.json" in documents))
             or (limit < 3 and "dependency-install.json" in documents)
         ):
             raise ValueError("Evidence conflicts with dependency failure stage or outcome")
@@ -298,7 +299,8 @@ def check_artifact_consistency(documents, lock_present, dependency_outcome, smok
     if smoke_outcome in ("success", "failure") or smoke:
         if dependency_outcome != "success":
             raise ValueError("Smoke execution lacks a successful dependency outcome")
-    if smoke and (smoke_outcome == "skipped" or (smoke_outcome == "success" and smoke["status"] != "passed")):
+    smoke_passed = smoke is not None and smoke["status"] == "passed"
+    if (smoke_outcome == "success") != smoke_passed or (smoke is not None and smoke_outcome == "skipped"):
         raise ValueError("Smoke evidence conflicts with the workflow outcome")
 
     if units:
@@ -536,4 +538,6 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     for name in ("requirements", "venv", "raw", "out"):
         cli.add_argument(name, type=Path)
-    sys.exit(not provision(**vars(cli.parse_args())))
+    if sys.argv[1:2] != ['--resolve-maintenance']:
+        cli.error('Explicit --resolve-maintenance is required')
+    sys.exit(not provision(**vars(cli.parse_args(sys.argv[2:]))))
