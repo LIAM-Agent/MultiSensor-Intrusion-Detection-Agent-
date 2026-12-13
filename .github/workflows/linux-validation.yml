@@ -1,145 +1,119 @@
 name: Sentinel AI Linux validation
 
 on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
-    branches:
-      - feature/s1-stabilization
+    branches: [main]
 
 permissions:
   contents: read
 
 jobs:
   validate:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/s1-stabilization' && !github.event.deleted && github.sha == github.event.after
+    name: Sentinel locked Linux validation
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    env:
-      LC_ALL: C.UTF-8
-      PYTHONUTF8: "1"
-      PYTHONDONTWRITEBYTECODE: "1"
-      MPLBACKEND: Agg
-      STREAMLIT_BROWSER_GATHER_USAGE_STATS: "false"
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
     steps:
-      - name: Initialize runner paths
+      - name: Initialize isolated runner paths
         id: paths
         run: |
           temp="${RUNNER_TEMP:-}"
           workspace="${GITHUB_WORKSPACE:-}"
-          if [[ "$temp" != /* || "$temp" == / || ! -d "$temp" ||
-                "$temp" == *$'\n'* || "$temp" == *$'\r'* ||
-                "$temp" != "$(cd -P -- "$temp" 2>/dev/null && pwd -P)" ||
-                "$temp" == "$workspace" || "$temp" == "$workspace/"* ||
-                -z "${GITHUB_ENV:-}" ]]; then
-            echo 'RUNNER_PATH_INITIALIZATION_FAILED'
-            exit 1
-          fi
+          [[ "$temp" == /* && "$temp" != / && -d "$temp" &&
+             "$temp" != *$'\n'* && "$temp" != *$'\r'* &&
+             "$temp" == "$(cd -P -- "$temp" && pwd -P)" &&
+             "$temp" != "$workspace" && "$temp" != "$workspace/"* ]]
+          umask 077
+          mkdir -- "$temp/sentinel-private" "$temp/sentinel-evidence"
           printf '%s\n' \
-            "CI_EVIDENCE=$temp/sentinel-evidence" \
             "CI_PRIVATE=$temp/sentinel-private" \
-            "CI_VENV=$temp/sentinel-venv" \
-            "MPLCONFIGDIR=$temp/sentinel-matplotlib" \
-            2>/dev/null >> "$GITHUB_ENV" ||
-            { echo 'RUNNER_PATH_INITIALIZATION_FAILED'; exit 1; }
+            "CI_EVIDENCE=$temp/sentinel-evidence" \
+            "CI_VENV=$temp/sentinel-private/venv" \
+            "CI_PYTHON=$temp/sentinel-private/python" \
+            "CI_PYTHON_ARCHIVE=$temp/sentinel-private/python.tgz" \
+            "MPLCONFIGDIR=$temp/sentinel-private/matplotlib" >> "$GITHUB_ENV"
 
-      - name: Check out the candidate push commit
+      - name: Check out the exact event commit
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.after }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Verify the checked-out commit
-        env:
-          EXPECTED_SHA: ${{ github.event.after }}
+      - name: Verify checkout and committed input identity
+        id: identity
+        run: /usr/bin/python3 -I -B ci/validation.py identity "$CI_EVIDENCE/checkout.json"
+
+      - name: Verify control regressions
+        id: regressions
         run: |
-          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
-          test "$(git rev-parse HEAD 2>/dev/null)" = "$EXPECTED_SHA"
+          /usr/bin/env -i PATH=/usr/bin:/bin HOME="$CI_PRIVATE" TMPDIR="$CI_PRIVATE" LC_ALL=C.UTF-8 \
+            /usr/bin/python3 -B -m unittest discover -s ci/tests >/dev/null 2>&1 ||
+            { echo 'CI_CONTROL_REGRESSION_FAILED'; exit 1; }
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11.18"
-          architecture: x64
-          check-latest: false
-
-      - name: Create isolated runner environment
+      - name: Verify and prepare the pinned Python distribution
+        id: python
         run: |
-          test ! -e "$CI_VENV" && test ! -L "$CI_VENV" || { echo 'VENV_PATH_UNAVAILABLE'; exit 1; }
-          mkdir -m 700 "$CI_PRIVATE" "$CI_EVIDENCE" 2>/dev/null || { echo 'EVIDENCE_DIRECTORY_SETUP_FAILED'; exit 1; }
-          python -I -B -m venv "$CI_VENV" >/dev/null 2>&1 || { echo 'VENV_SETUP_FAILED'; exit 1; }
+          url='https://github.com/actions/python-versions/releases/download/3.11.18-40260280589/python-3.11.18-linux-24.04-x64.tar.gz'
+          /usr/bin/env -i PATH=/usr/bin:/bin HOME="$CI_PRIVATE" \
+            curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --max-time 120 --max-filesize 92610561 --output "$CI_PYTHON_ARCHIVE" "$url" >/dev/null 2>&1 ||
+            { echo 'PYTHON_ARCHIVE_FETCH_FAILED'; exit 1; }
+          hash="$(/usr/bin/python3 -I -B -c 'import json; print(json.load(open("ci/bootstrap-policy.json", encoding="utf-8"))["python_archive_sha256"])')"
+          [[ "$hash" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$hash" "$CI_PYTHON_ARCHIVE" | sha256sum --check --status
+          mkdir -- "$CI_PYTHON"
+          tar --no-same-owner -xzf "$CI_PYTHON_ARCHIVE" -C "$CI_PYTHON" >/dev/null 2>&1 ||
+            { echo 'PYTHON_ARCHIVE_EXTRACTION_FAILED'; exit 1; }
+          /usr/bin/env -i PATH=/usr/bin:/bin HOME="$CI_PRIVATE" TMPDIR="$CI_PRIVATE" LC_ALL=C.UTF-8 \
+            LD_LIBRARY_PATH="$CI_PYTHON/lib" "$CI_PYTHON/bin/python3.11" -I -B -m venv --without-pip "$CI_VENV" \
+            >/dev/null 2>&1 || { echo 'PYTHON_VENV_SETUP_FAILED'; exit 1; }
 
-      - name: Record isolated pip provenance
-        continue-on-error: true
+      - name: Establish the exact bootstrap and record provenance
+        id: bootstrap
         run: |
-          if ! /usr/bin/env -i PATH=/usr/bin:/bin HOME="$CI_PRIVATE" TMPDIR="$CI_PRIVATE" LC_ALL=C.UTF-8 \
-            "$CI_VENV/bin/python" -I -B - "$CI_VENV" 2>/dev/null <<'PY'
-          import os
-          import re
-          import sys
-          from pathlib import Path
+          /usr/bin/env -i PATH=/usr/bin:/bin HOME="$CI_PRIVATE" TMPDIR="$CI_PRIVATE" LC_ALL=C.UTF-8 \
+            LD_LIBRARY_PATH="$CI_PYTHON/lib" "$CI_VENV/bin/python" -I -B ci/locked_dependencies.py \
+            bootstrap "$CI_VENV" "$CI_PRIVATE" "$CI_EVIDENCE" "$CI_PYTHON_ARCHIVE" >/dev/null 2>&1 ||
+            { echo 'BOOTSTRAP_GATE_FAILED'; exit 1; }
 
-          # Reserve the original stdout for the validated record only.
-          with os.fdopen(os.dup(1), "w", encoding="utf-8") as record, open(os.devnull, "wb") as discard:
-              os.dup2(discard.fileno(), 1)
-              import pip
-
-              venv = Path(sys.argv[1]).resolve()
-              if (
-                  Path(sys.prefix).resolve() != venv
-                  or sys.prefix == sys.base_prefix
-                  or not Path(pip.__file__).resolve().is_relative_to(venv)
-              ):
-                  sys.exit(1)
-
-              version = pip.__version__
-              if type(version) is not str or len(version) > 64 or not re.fullmatch(
-                  r"(?:[0-9]+!)?[0-9]+(?:\.[0-9]+)+(?:a[0-9]+|b[0-9]+|rc[0-9]+)?"
-                  r"(?:\.post[0-9]+)?(?:\.dev[0-9]+)?(?:\+[a-z0-9]+(?:\.[a-z0-9]+)*)?",
-                  version,
-              ):
-                  sys.exit(1)
-              print(f"PIP_PROVENANCE version={version} venv-local=true", file=record)
-          PY
-          then
-            echo 'PIP_PROVENANCE_UNAVAILABLE'
-            exit 1
-          fi
-
-      - name: Resolve, lock, install, and verify Linux wheels
+      - name: Install and verify the committed Linux lock
         id: dependencies
         run: |
           /usr/bin/env -i PATH=/usr/bin:/bin HOME="$CI_PRIVATE" TMPDIR="$CI_PRIVATE" LC_ALL=C.UTF-8 \
-            "$CI_VENV/bin/python" -I -B ci/dependencies.py requirements.txt "$CI_VENV" "$CI_PRIVATE" "$CI_EVIDENCE" >/dev/null 2>&1 ||
+            LD_LIBRARY_PATH="$CI_PYTHON/lib" "$CI_VENV/bin/python" -I -B ci/locked_dependencies.py \
+            install "$CI_VENV" "$CI_PRIVATE" "$CI_EVIDENCE" >/dev/null 2>&1 ||
             { echo 'DEPENDENCY_GATE_FAILED (see structured evidence)'; exit 1; }
 
       - name: Gate runtime imports and native extensions
         id: smoke
         run: |
           /usr/bin/env -i PATH=/usr/bin:/bin HOME="$CI_PRIVATE" TMPDIR="$CI_PRIVATE" LC_ALL=C.UTF-8 \
-            MPLBACKEND=Agg MPLCONFIGDIR="$MPLCONFIGDIR" STREAMLIT_BROWSER_GATHER_USAGE_STATS=false \
-            "$CI_VENV/bin/python" -I -B ci/runtime_smoke.py "$CI_EVIDENCE/runtime-smoke.json" "$CI_PRIVATE" >/dev/null 2>&1 ||
+            LD_LIBRARY_PATH="$CI_PYTHON/lib" MPLBACKEND=Agg MPLCONFIGDIR="$MPLCONFIGDIR" \
+            STREAMLIT_BROWSER_GATHER_USAGE_STATS=false "$CI_VENV/bin/python" -I -B \
+            ci/runtime_smoke.py "$CI_EVIDENCE/runtime-smoke.json" "$CI_PRIVATE" >/dev/null 2>&1 ||
             { echo 'RUNTIME_GATE_FAILED (see structured evidence)'; exit 1; }
 
-      - name: Run bootstrap, core, and frontend tests
+      - name: Run bootstrap, core and frontend application tests
         id: unit
         run: |
           /usr/bin/env -i PATH=/usr/bin:/bin HOME="$CI_PRIVATE" TMPDIR="$CI_PRIVATE" LC_ALL=C.UTF-8 \
-            MPLBACKEND=Agg MPLCONFIGDIR="$MPLCONFIGDIR" STREAMLIT_BROWSER_GATHER_USAGE_STATS=false \
-            "$CI_VENV/bin/python" -I -B ci/unit_tests.py run "$CI_PRIVATE" >/dev/null 2>&1 ||
+            LD_LIBRARY_PATH="$CI_PYTHON/lib" MPLBACKEND=Agg MPLCONFIGDIR="$MPLCONFIGDIR" \
+            STREAMLIT_BROWSER_GATHER_USAGE_STATS=false "$CI_VENV/bin/python" -I -B \
+            ci/unit_tests.py run "$CI_PRIVATE" >/dev/null 2>&1 ||
             { echo 'UNIT_CAMPAIGN_FAILED (see structured evidence)'; exit 1; }
 
       - name: Finalize unit campaign evidence
         id: finalize
-        if: always()
+        if: always() && steps.paths.outcome == 'success' && steps.checkout.outcome == 'success'
         env:
-          PATHS_OUTCOME: ${{ steps.paths.outcome }}
           UNIT_OUTCOME: ${{ steps.unit.outcome }}
         run: |
-          if [[ "$PATHS_OUTCOME" != success ]]; then
-            echo 'UNIT_REPORT_UNAVAILABLE. Runner paths were not initialized.' > "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
           case "$UNIT_OUTCOME" in
             success) mode=passed ;;
             skipped) mode=skipped ;;
@@ -147,37 +121,50 @@ jobs:
             *) mode=uncertain ;;
           esac
           status=0
-          /usr/bin/python3 -I -B ci/unit_tests.py "$mode" "$CI_PRIVATE" "$CI_EVIDENCE" "$GITHUB_STEP_SUMMARY" >/dev/null 2>&1 || status=$?
+          /usr/bin/python3 -I -B ci/unit_tests.py "$mode" "$CI_PRIVATE" "$CI_EVIDENCE" "$GITHUB_STEP_SUMMARY" \
+            >/dev/null 2>&1 || status=$?
           if [[ "$status" != 0 ]]; then
             if [[ "$status" != 1 ]]; then
               echo 'UNIT_REPORT_UNAVAILABLE. Executed: unknown.' > "$GITHUB_STEP_SUMMARY"
             fi
-            echo 'UNIT_CAMPAIGN_NOT_PASSED (see job summary or structured evidence)'
+            echo 'UNIT_CAMPAIGN_NOT_PASSED (see summary or structured evidence)'
             exit 1
           fi
 
-      - name: Validate and prepare artifact evidence
-        id: evidence
-        if: always() && steps.paths.outcome == 'success'
-        env:
-          DEPENDENCY_OUTCOME: ${{ steps.dependencies.outcome }}
-          SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
-          UNIT_OUTCOME: ${{ steps.unit.outcome }}
-          FINALIZED: ${{ steps.finalize.outcome }}
+      - name: Run deterministic offline sensor-to-SOC acceptance
+        id: offline
         run: |
-          directory="$(/usr/bin/python3 -I -B ci/dependencies.py --prepare-artifact "$RUNNER_TEMP" "$DEPENDENCY_OUTCOME" "$SMOKE_OUTCOME" "$UNIT_OUTCOME" "$FINALIZED" 2>/dev/null)" ||
-            { echo 'ARTIFACT_EVIDENCE_REJECTED'; exit 1; }
-          if [[ -n "$directory" ]]; then
-            [[ "${directory%/*}" == "$RUNNER_TEMP" && "${directory##*/}" =~ ^sentinel-upload-[a-z0-9_]+$ ]]
-            printf 'directory=%s\n' "$directory" >> "$GITHUB_OUTPUT"
-          fi
+          /usr/bin/env -i PATH=/usr/bin:/bin HOME="$CI_PRIVATE" TMPDIR="$CI_PRIVATE" LC_ALL=C.UTF-8 \
+            LD_LIBRARY_PATH="$CI_PYTHON/lib" "$CI_VENV/bin/python" -I -B ci/offline_acceptance.py \
+            "$CI_PRIVATE" "$CI_EVIDENCE/offline-acceptance.json" >/dev/null 2>&1 ||
+            { echo 'OFFLINE_FIXTURE_FAILED (see structured evidence)'; exit 1; }
 
-      - name: Retain validation evidence
+      - name: Validate and prepare sanitized artifact evidence
+        id: evidence
+        if: always() && steps.paths.outcome == 'success' && steps.checkout.outcome == 'success'
+        env:
+          RESULT_PATHS: ${{ steps.paths.outcome }}
+          RESULT_CHECKOUT: ${{ steps.checkout.outcome }}
+          RESULT_IDENTITY: ${{ steps.identity.outcome }}
+          RESULT_PYTHON: ${{ steps.python.outcome }}
+          RESULT_BOOTSTRAP: ${{ steps.bootstrap.outcome }}
+          RESULT_REGRESSIONS: ${{ steps.regressions.outcome }}
+          RESULT_DEPENDENCIES: ${{ steps.dependencies.outcome }}
+          RESULT_SMOKE: ${{ steps.smoke.outcome }}
+          RESULT_UNIT: ${{ steps.unit.outcome }}
+          RESULT_FINALIZE: ${{ steps.finalize.outcome }}
+          RESULT_OFFLINE: ${{ steps.offline.outcome }}
+        run: |
+          /usr/bin/python3 -I -B ci/validation.py prepare "$RUNNER_TEMP" >/dev/null 2>&1 ||
+            { echo 'ARTIFACT_EVIDENCE_REJECTED'; exit 1; }
+
+      - name: Publish independently verifiable evidence
+        id: upload
         if: always() && steps.evidence.outcome == 'success' && steps.evidence.outputs.directory != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sentinel-linux-validation
-          retention-days: 1
+          name: sentinel-linux-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          retention-days: ${{ github.event_name == 'push' && 30 || 7 }}
           if-no-files-found: error
           path: |
             ${{ steps.evidence.outputs.directory }}/runner.json
@@ -187,3 +174,29 @@ jobs:
             ${{ steps.evidence.outputs.directory }}/dependency-status.json
             ${{ steps.evidence.outputs.directory }}/runtime-smoke.json
             ${{ steps.evidence.outputs.directory }}/unit-results.json
+            ${{ steps.evidence.outputs.directory }}/checkout.json
+            ${{ steps.evidence.outputs.directory }}/bootstrap.json
+            ${{ steps.evidence.outputs.directory }}/installed-inventory.json
+            ${{ steps.evidence.outputs.directory }}/offline-acceptance.json
+            ${{ steps.evidence.outputs.directory }}/validation-manifest.json
+
+      - name: Require successful validation and publication
+        if: always()
+        env:
+          RESULT_PATHS: ${{ steps.paths.outcome }}
+          RESULT_CHECKOUT: ${{ steps.checkout.outcome }}
+          RESULT_IDENTITY: ${{ steps.identity.outcome }}
+          RESULT_PYTHON: ${{ steps.python.outcome }}
+          RESULT_BOOTSTRAP: ${{ steps.bootstrap.outcome }}
+          RESULT_REGRESSIONS: ${{ steps.regressions.outcome }}
+          RESULT_DEPENDENCIES: ${{ steps.dependencies.outcome }}
+          RESULT_SMOKE: ${{ steps.smoke.outcome }}
+          RESULT_UNIT: ${{ steps.unit.outcome }}
+          RESULT_FINALIZE: ${{ steps.finalize.outcome }}
+          RESULT_OFFLINE: ${{ steps.offline.outcome }}
+          RESULT_EVIDENCE: ${{ steps.evidence.outcome }}
+          RESULT_UPLOAD: ${{ steps.upload.outcome }}
+          READY: ${{ steps.evidence.outputs.ready }}
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          ARTIFACT_SHA256: ${{ steps.upload.outputs.artifact-digest }}
+        run: /usr/bin/python3 -I -B ci/validation.py terminal
